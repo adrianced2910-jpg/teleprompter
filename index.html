@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Teleprompter</title><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#120a0d">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}video.mir{transform:scaleX(-1)}
+#win{position:fixed;left:0;right:0;top:0;height:46%;overflow:hidden;padding:0 max(5vw,18px);background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,.55) 80%,rgba(0,0,0,0))}
+#win.full{height:100%;background:rgba(0,0,0,.92)}
+#roll{padding-top:30px;font-weight:700;line-height:1.3;will-change:transform}#roll p{margin:0 0 .6em}
+#mark{position:absolute;left:0;right:0;top:34px;height:3px;background:rgba(255,210,63,.6)}
+#ctl{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;padding:14px 10px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.8))}
+button{font:inherit;font-weight:700;border:0;border-radius:999px;padding:12px 16px;background:rgba(255,255,255,.18);color:#fff;min-height:46px}
+#rec{width:74px;height:74px;border-radius:50%;background:#e0284f;border:5px solid #fff;font-size:15px}#rec.on{border-radius:18px;animation:p 1s infinite}
+@keyframes p{50%{opacity:.6}}
+#count{position:fixed;inset:0;display:none;place-items:center;font-size:30vmin;font-weight:900;background:rgba(0,0,0,.4)}
+#time{position:fixed;top:12px;right:14px;background:#e0284f;padding:4px 10px;border-radius:999px;font-weight:800;display:none}
+#start,#done{position:fixed;inset:0;display:grid;place-items:center;overflow:auto;background:#120a0d;padding:24px;text-align:center}
+#start div,#done div{max-width:520px;display:grid;gap:14px}
+.p{background:#e0284f;font-size:18px;padding:16px 22px}
+.m{color:#c9b9be;font-size:15px;line-height:1.45}
+#done{display:none}#done video{position:static;width:100%;max-height:50vh;border-radius:14px;background:#000}
+a.p{display:block;color:#fff;text-decoration:none;border-radius:999px;font-weight:700}
+</style></head><body>
+<video id="v" playsinline muted autoplay></video>
+<div id="win"><div id="roll"></div><div id="mark"></div></div>
+<div id="count"></div><div id="time">0:00</div>
+<div id="ctl">
+<button id="slow">−</button><button id="pause">Pausa</button><button id="rec">REC</button><button id="fast">+</button><button id="flip">Girar</button><button id="top">Inicio</button><button id="back">Guion</button>
+</div>
+<div id="start"><div>
+<h1 style="margin:0">Teleprompter con cámara</h1>
+<textarea id="ed" placeholder="Escribe o pega aquí tu guion" style="width:100%;min-height:32vh;border-radius:14px;border:0;padding:14px;font:inherit;font-size:17px"></textarea>
+<label class="m">Velocidad <input type="range" id="sp" min="10" max="160" value="55" style="width:60%"></label>
+<label class="m">Tamaño de letra <input type="range" id="sz" min="24" max="90" value="44" style="width:60%"></label>
+<label class="m"><input type="checkbox" id="mi"> Texto en espejo</label>
+<button class="p" id="go">Abrir cámara y empezar</button>
+<button id="txt">Solo texto (sin cámara)</button>
+<p class="m" id="err"></p>
+</div></div>
+<div id="done"><div>
+<h2 style="margin:0">Grabación lista</h2>
+<video id="pv" controls playsinline></video>
+<a class="p" id="dl" download>Guardar video</a>
+<button id="again">Grabar otra vez</button>
+<p class="m">Después ábrelo en Estudio Reformado → Editor → "Abrir video" para ponerle subtítulos, música y efectos.</p>
+</div></div>
+<script>
+const D={"script":"","speed":55,"size":44,"count":3,"mirror":false};
+const $=s=>document.querySelector(s);let stream=null,facing='user',pos=0,run=false,last=0,rec=null,chunks=[],t0=0;
+const speed={v:D.speed};let size=D.size;
+const ed=document.querySelector('#ed');
+try{const m=location.hash.match(/t=([^&]*)/);if(m){ed.value=decodeURIComponent(m[1]);history.replaceState(null,'',location.pathname)}else ed.value=localStorage.getItem('tpGuion')||''}catch(e){}
+function prep(){D.script=ed.value.trim()||'Escribe tu guion para empezar.';try{localStorage.setItem('tpGuion',ed.value)}catch(e){}
+ speed.v=+document.querySelector('#sp').value;size=+document.querySelector('#sz').value;D.mirror=document.querySelector('#mi').checked;
+ document.querySelector('#roll').innerHTML=D.script.split(/\n+/).map(p=>'<p>'+p.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))+'</p>').join('');
+ document.querySelector('#roll').style.fontSize=size+'px';pos=0;apply()}
+$('#roll').innerHTML=D.script.split(/\n+/).map(p=>'<p>'+p.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))+'</p>').join('');
+$('#roll').style.fontSize=size+'px';
+function apply(){$('#roll').style.transform='translateY('+(-pos)+'px)'+(D.mirror?' scaleX(-1)':'')}
+function tick(ts){const dt=last?(ts-last)/1000:0;last=ts;if(run){pos+=speed.v*dt*(size/44);apply()}
+ if(rec&&rec.state==='recording'){const s=(Date.now()-t0)/1000;$('#time').textContent=Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}requestAnimationFrame(tick)}
+async function cam(){if(stream)stream.getTracks().forEach(t=>t.stop());
+ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+ const v=$('#v');v.srcObject=stream;v.classList.toggle('mir',facing==='user');await v.play().catch(()=>{})}
+$('#go').onclick=async()=>{prep();try{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('no');await cam();$('#start').style.display='none';requestAnimationFrame(tick)}
+ catch(e){$('#err').textContent='No se pudo abrir la cámara. Revisa que diste permiso. Si abriste este archivo desde la carpeta de descargas del teléfono, ábrelo en Chrome o Edge de una computadora, o usa "Solo texto".'}};
+$('#txt').onclick=()=>{prep();$('#start').style.display='none';$('#win').classList.add('full');$('#rec').style.display='none';$('#flip').style.display='none';run=true;requestAnimationFrame(tick)};
+$('#pause').onclick=()=>{run=!run;$('#pause').textContent=run?'Pausa':'Seguir'};$('#win').onclick=()=>$('#pause').click();
+$('#slow').onclick=()=>{speed.v=Math.max(10,speed.v-8)};$('#fast').onclick=()=>{speed.v=Math.min(200,speed.v+8)};
+$('#top').onclick=()=>{pos=0;apply()};
+$('#flip').onclick=async()=>{if(rec&&rec.state==='recording')return;facing=facing==='user'?'environment':'user';try{await cam()}catch(e){}};
+addEventListener('keydown',e=>{if(e.key===' '){e.preventDefault();$('#pause').click()}if(e.key==='ArrowUp')$('#fast').click();if(e.key==='ArrowDown')$('#slow').click()});
+const pick=l=>l.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+$('#rec').onclick=async()=>{if(rec&&rec.state==='recording'){rec.stop();return}if(!stream)return;run=false;
+ const c=$('#count');for(let k=D.count;k>0;k--){c.style.display='grid';c.textContent=k;await new Promise(r=>setTimeout(r,1000))}c.style.display='none';
+ const mime=pick(['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm']);
+ chunks=[];rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:8e6}:{});
+ rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+ rec.onstop=()=>{$('#rec').classList.remove('on');$('#rec').textContent='REC';$('#time').style.display='none';run=false;
+  const type=rec.mimeType||'video/webm',b=new Blob(chunks,{type}),u=URL.createObjectURL(b);
+  $('#pv').src=u;$('#dl').href=u;$('#dl').download='grabacion-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+(type.includes('mp4')?'.mp4':'.webm');$('#done').style.display='grid'};
+ rec.start(500);t0=Date.now();run=true;$('#pause').textContent='Pausa';$('#rec').classList.add('on');$('#rec').textContent='STOP';$('#time').style.display='block'};
+$('#again').onclick=()=>{$('#done').style.display='none';pos=0;apply()};
+$('#top').ondblclick=()=>{if(rec&&rec.state==='recording')return;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('#v').srcObject=null;$('#win').classList.remove('full');$('#rec').style.display='';$('#flip').style.display='';run=false;$('#start').style.display='grid'};
+$('#back').onclick=()=>$('#top').ondblclick();
+apply();
+</script>
+</body></html>
